@@ -1,6 +1,6 @@
 /**
  * qr.js
- * Routes: POST /qr/generate  — generate a signed QR token
+ * Routes: POST /qr/generate  — generate a signed QR token (verified merchants only)
  *         POST /qr/verify    — verify a QR token before payment
  */
 
@@ -13,26 +13,46 @@ const {
     encodeQRToken,
     decodeQRToken,
 } = require("../services/qrSecurity");
+const { getMerchantByAccount } = require("../services/firebase");
 
 // POST /qr/generate
-router.post("/generate", (req, res) => {
+router.post("/generate", async (req, res) => {
     try {
         const {
-            qrType,       // "static" | "dynamic"
+            qrType,        // "static" | "dynamic"
             merchant,
-            accountType,  // "till" | "paybill" | "pochi"
-            accountId,    // till / paybill number / phone
-            account,      // paybill account number
+            accountType,   // "till" | "paybill" | "pochi" | "sendmoney"
+            accountId,     // till / paybill number / phone
+            account,       // paybill account number
             amount,
             ref,
             orderId,
-            expiry,       // static: "never"|"1m"|"3m"|"6m"|"12m"  dynamic: "5min"|"30min"|"1h"|"24h"
+            expiry,
+            merchantId,    // optional: skip DB check if provided and verified
+            skipVerification, // true only in sandbox/dev mode
         } = req.body;
 
         if (!merchant || !accountType || !accountId) {
             return res.status(400).json({ error: "merchant, accountType, and accountId are required" });
         }
 
+        // ── Merchant verification gate ─────────────────────
+        // In production, always verify. In sandbox, allow bypass with explicit flag.
+        const isSandbox = process.env.DARAJA_ENV !== "production";
+        const bypassAllowed = isSandbox && skipVerification === true;
+
+        if (!bypassAllowed) {
+            const verifiedMerchant = await getMerchantByAccount(accountId).catch(() => null);
+            if (!verifiedMerchant) {
+                return res.status(403).json({
+                    error: "Account not verified",
+                    message: "This account has not completed merchant verification. Register at /merchants/register first.",
+                    requiresOnboarding: true,
+                });
+            }
+        }
+
+        // ── Build QR payload ───────────────────────────────
         let payload;
         if (qrType === "dynamic") {
             if (!amount || Number(amount) < 1) {
@@ -48,7 +68,7 @@ router.post("/generate", (req, res) => {
         return res.json({
             success: true,
             token,
-            payload,   // for display purposes
+            payload,
             expiresAt: payload.expiresAt,
             issuedAt: payload.issuedAt,
         });
@@ -59,7 +79,7 @@ router.post("/generate", (req, res) => {
 });
 
 // POST /qr/verify
-router.post("/verify", (req, res) => {
+router.post("/verify", async (req, res) => {
     try {
         const { token } = req.body;
         if (!token) return res.status(400).json({ error: "Token is required" });
@@ -69,20 +89,28 @@ router.post("/verify", (req, res) => {
 
         const result = verifyQRSignature(payload);
 
+        // Also check merchant is still active (catches revoked/suspended merchants)
+        if (result.valid) {
+            const merchant = await getMerchantByAccount(payload.accountId).catch(() => null);
+            if (!merchant && process.env.DARAJA_ENV === "production") {
+                return res.json({ valid: false, reason: "Merchant account is no longer active or verified" });
+            }
+        }
+
         return res.json({
             valid: result.valid,
             reason: result.reason,
             merchant: payload.merchant,
             accountType: payload.accountType,
             accountId: payload.accountId,
+            account: payload.account || null,
             qrType: payload.qrType,
             amount: payload.amount,
             expiresAt: payload.expiresAt,
-            issuedAt: payload.issuedAt,
-            orderId: payload.orderId,
         });
     } catch (err) {
-        return res.status(500).json({ valid: false, reason: "Verification error", details: err.message });
+        console.error("[QR Verify]", err.message);
+        return res.status(500).json({ error: "Verification failed", details: err.message });
     }
 });
 

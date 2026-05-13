@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: scanpesa-backend
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DARAJA_ENV
+        value: sandbox
+      - key: PORT
+        value: 5000
+      # Set these in the Render dashboard — do NOT put real values here
+      - key: CONSUMER_KEY
+        sync: false
+      - key: CONSUMER_SECRET
+        sync: false
+      - key: PASSKEY
+        sync: false
+      - key: BUSINESS_SHORTCODE
+        sync: false
+      - key: QR_SECRET
+        sync: false
+      - key: CALLBACK_URL
+        sync: false
+      - key: CALLBACK_BASE_URL
+        sync: false
+      - key: ALLOWED_ORIGIN
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

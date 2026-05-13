@@ -60,21 +60,31 @@ async function initiateStkPush({ phone, amount, reference, description, till, pa
   // In production this is your own registered shortcode.
   const businessShortCode = process.env.BUSINESS_SHORTCODE;
 
-  // PartyB: the RECEIVING account — the actual till or paybill number.
-  // This is what shows on the customer's phone as the merchant.
-  // In sandbox, use the provided till/paybill if given, otherwise fall back to test shortcode.
-  const partyB = till || paybill || process.env.BUSINESS_SHORTCODE;
+  // PartyB:
+  //   SANDBOX — must always be 174379 (the sandbox test shortcode).
+  //             Safaricom sandbox rejects any other value.
+  //   PRODUCTION — use the actual till or paybill number so the correct
+  //                merchant name shows on the customer's phone.
+  const partyB = isSandbox
+    ? businessShortCode
+    : (till || paybill || businessShortCode);
 
   // Password is always generated with BusinessShortCode (the initiator shortcode)
   const password = generatePassword(businessShortCode, passkey, timestamp);
 
   // TransactionType:
-  //   CustomerBuyGoodsOnline  → Till Number (Buy Goods)
-  //   CustomerPayBillOnline   → Paybill / Pochi
-  // In sandbox, only CustomerPayBillOnline is accepted regardless of type.
-  const transactionType = (isSandbox || paybill || !till)
-    ? "CustomerPayBillOnline"
-    : "CustomerBuyGoodsOnline";
+  //   CustomerBuyGoodsOnline  → Till Number (Buy Goods) — production only
+  //   CustomerPayBillOnline   → Paybill / Pochi / sandbox (always)
+  const transactionType = (!isSandbox && till && !paybill)
+    ? "CustomerBuyGoodsOnline"
+    : "CustomerPayBillOnline";
+
+  // AccountReference must be ≤12 chars — Daraja rejects longer values
+  const rawRef = account || reference || "Payment";
+  const accountReference = rawRef.substring(0, 12);
+
+  // TransactionDesc max 13 chars
+  const transactionDesc = (description || `Pay ${merchant || partyB}`).substring(0, 13);
 
   const payload = {
     BusinessShortCode: businessShortCode,
@@ -83,11 +93,11 @@ async function initiateStkPush({ phone, amount, reference, description, till, pa
     TransactionType: transactionType,
     Amount: Math.round(amount),
     PartyA: phone,
-    PartyB: partyB,          // <-- actual merchant till/paybill
+    PartyB: partyB,
     PhoneNumber: phone,
     CallBackURL: process.env.CALLBACK_URL,
-    AccountReference: account || reference,
-    TransactionDesc: description || `Pay ${merchant || partyB}`,
+    AccountReference: accountReference,
+    TransactionDesc: transactionDesc,
   };
 
   console.log(`[Daraja] STK Push | PartyB: ${partyB} | Type: ${transactionType} | Amount: ${amount} | Phone: ${phone}`);
